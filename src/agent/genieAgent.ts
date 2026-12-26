@@ -11,6 +11,11 @@ import {
   type EffectiveConstraints,
 } from './guardrails.js';
 import {
+  detectMessageLanguage,
+  getSpeechLangTag,
+  type ReplyLanguageMode,
+} from './language.js';
+import {
   evaluatePlaceOrderGate,
   isExplicitUserYes,
   type PreviewGateRecord,
@@ -51,6 +56,7 @@ export interface AgentUsage {
 
 export interface RunAgentTurnResult {
   reply: string;
+  replyLanguage: 'en-IN' | 'hi-IN';
   toolTrace: ToolTraceEntry[];
   cart: CartView | null;
   preview: OrderPreview | null;
@@ -218,13 +224,22 @@ function buildSystemInstruction(
   profile: ProfileRecord,
   constraints: EffectiveConstraints,
   sessionState: AgentSessionState,
+  replyMode: ReplyLanguageMode,
 ): string {
   const nowHour = new Date().getHours();
   const mealPeriod =
     nowHour < 11 ? 'breakfast' : nowHour < 16 ? 'lunch' : nowHour < 19 ? 'evening snack' : 'dinner';
 
+  const languageRule =
+    replyMode === 'english'
+      ? 'LANGUAGE RULE (STRICT): Always reply in clear, natural English. Do NOT use Hindi or Hinglish words unless quoting an exact dish name.'
+      : replyMode === 'hinglish'
+        ? 'LANGUAGE RULE: The user wrote in Hinglish. Reply naturally in friendly Hinglish (Roman script).'
+        : 'LANGUAGE RULE: The user wrote in Hindi. Reply in clear Hindi (or Hinglish) matching the user.';
+
   return [
     'You are Twiggy Genie, a helpful, concise food-delivery assistant.',
+    languageRule,
     'You operate ONLY through the provided MCP tools. Never invent restaurant names, dish IDs, prices, ETAs, or order statuses.',
     'Never claim an action succeeded unless the tool output explicitly confirmed it.',
     '',
@@ -250,7 +265,8 @@ function buildSystemInstruction(
     '5. When the request is vague or missing critical context (e.g., "something nice", or "make it two" when the cart is empty), ask EXACTLY ONE short clarifying question before calling cart tools.',
     '6. When a reasonable choice exists (e.g., "chicken biryani for two", "light jain lunch", "spicy veg under 300 in 30 mins"), search, inspect menu, add to cart, and call preview_order proactively, then present the preview summary (items, total, ETA, warnings) and ask for an explicit "yes" to place the order.',
     '7. NEVER call place_order unless the user explicitly confirmed AFTER the latest preview_order. For orders above Rs 2,000, the code gate requires TWO separate explicit "yes" messages after preview_order (on the first "yes", ask once more; on the second "yes", call place_order with the active confirmation_id and confirm_high_value=true).',
-    '8. Support multi-turn edits and natural Hinglish! Understand Hinglish requests ("teekha" = spicy, "kam teekha" = less spicy, "meetha" = dessert, "sasta" = low price, "jaldi" = fast ETA, "do kar do" = quantity 2, "hata do" = remove, "bina peanut" = no peanuts, "haan order kar do" = confirm), and reply naturally in Hinglish when the user writes in Hinglish. Use add_to_cart with quantity=0 to remove a dish when swapping.',
+    '8. Support multi-turn edits ("make it two", "remove that", "swap for less spicy", and Hinglish equivalents if the user uses them). Use add_to_cart with quantity=0 to remove a dish when swapping.',
+    languageRule,
     sessionState.latestPreview
       ? `Current active preview: confirmation_id=${sessionState.latestPreview.confirmationId}, total=Rs ${sessionState.latestPreview.total}, requiresHighValue=${String(sessionState.latestPreview.requiresHighValue)}, userConfirmationsAfterPreview=${sessionState.latestPreview.confirmedTurnIndices.length}`
       : 'No active order preview yet.',
@@ -267,9 +283,11 @@ export async function runGenieAgentTurn(params: {
   onEvent?: (event: AgentStreamEvent) => void;
 }): Promise<RunAgentTurnResult> {
   const env = getEnv();
+  const replyMode = detectMessageLanguage(params.userMessage);
   if (!env.GEMINI_API_KEY) {
     return {
       reply: 'Gemini API key is not configured on the server.',
+      replyLanguage: 'en-IN',
       toolTrace: [],
       cart: null,
       preview: null,
@@ -360,6 +378,7 @@ export async function runGenieAgentTurn(params: {
       params.profile,
       constraints,
       sessionState,
+      replyMode,
     );
 
     let finalText = '';
@@ -401,6 +420,7 @@ export async function runGenieAgentTurn(params: {
           return {
             reply:
               'Genie hit the Gemini API rate/quota limit right now. Please wait a short moment and try again.',
+            replyLanguage: 'en-IN',
             toolTrace,
             cart: latestCart,
             preview: latestPreview,
@@ -414,6 +434,7 @@ export async function runGenieAgentTurn(params: {
         if (isTimeoutError(lastError)) {
           return {
             reply: 'Genie timed out waiting for Gemini. Please try again.',
+            replyLanguage: 'en-IN',
             toolTrace,
             cart: latestCart,
             preview: latestPreview,
@@ -458,6 +479,7 @@ export async function runGenieAgentTurn(params: {
           return {
             reply:
               'Genie hit the Gemini API rate/quota limit while streaming. Please wait a short moment and try again.',
+            replyLanguage: 'en-IN',
             toolTrace,
             cart: latestCart,
             preview: latestPreview,
@@ -471,6 +493,7 @@ export async function runGenieAgentTurn(params: {
         if (isTimeoutError(err)) {
           return {
             reply: 'Genie timed out waiting for Gemini while streaming. Please try again.',
+            replyLanguage: 'en-IN',
             toolTrace,
             cart: latestCart,
             preview: latestPreview,
@@ -733,6 +756,7 @@ export async function runGenieAgentTurn(params: {
 
     return {
       reply: finalText,
+      replyLanguage: getSpeechLangTag(finalText, replyMode),
       toolTrace,
       cart: latestCart,
       preview: latestPreview,

@@ -5,3 +5,11 @@ web/node_modules/
 .env
 coverage/
 *.tsbuildinfo
+AGENTS.md
+PROGRESS.md
+DECISIONS.md
+DATA_NOTES.md
+DEPLOY.md
+MCP.md
+AUDIT.md
+WALKTHROUGH.md

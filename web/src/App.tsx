@@ -9,6 +9,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { GroupOrderPanel } from './components/GroupOrderPanel';
 import { OrderTracker } from './components/OrderTracker';
 import { ProfileModal } from './components/ProfileModal';
+import { resolveSpeechLang, selectMatchingVoice } from './utils/speech';
 import type {
   CartView,
   ChatMessage,
@@ -240,7 +241,16 @@ export function App() {
             );
             if (doneData.cart) setCart(doneData.cart);
             if (voiceOut && 'speechSynthesis' in window && doneData.reply) {
+              const targetLang = resolveSpeechLang(doneData.reply, doneData.replyLanguage);
               const utter = new SpeechSynthesisUtterance(doneData.reply);
+              utter.lang = targetLang;
+              const matchedVoice = selectMatchingVoice(
+                window.speechSynthesis.getVoices(),
+                targetLang,
+              );
+              if (matchedVoice) {
+                utter.voice = matchedVoice;
+              }
               window.speechSynthesis.cancel();
               window.speechSynthesis.speak(utter);
             }

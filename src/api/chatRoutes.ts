@@ -197,6 +197,7 @@ export function createChatRouter(): Router {
         sendSse('done', {
           sessionId,
           reply: result.reply,
+          replyLanguage: result.replyLanguage,
           toolTrace: result.toolTrace,
           cart: result.cart,
           preview: result.preview,

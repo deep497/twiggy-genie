@@ -1,7 +1,52 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hashPassword } from '../domain/auth.js';
+import { resolveCityCoordinates } from '../domain/cities.js';
+import type { Diet } from '../domain/safety.js';
 import { getPool, withTransaction } from './pool.js';
+
+export const DEMO_ACCOUNTS: ReadonlyArray<{
+  email: string;
+  password: string;
+  name: string;
+  city: string;
+  address: string;
+  diet: Diet;
+  allergens: string[];
+  budget: number;
+}> = [
+  {
+    email: 'asha.veg@twiggy.demo',
+    password: 'DemoPass123!',
+    name: 'Asha (Demo Veg)',
+    city: 'Bengaluru',
+    address: 'Indiranagar 100ft Road, Bengaluru',
+    diet: 'veg',
+    allergens: ['peanut'],
+    budget: 500,
+  },
+  {
+    email: 'rohan.nonveg@twiggy.demo',
+    password: 'DemoPass123!',
+    name: 'Rohan (Demo Non-Veg)',
+    city: 'Mumbai',
+    address: 'Bandra West, Mumbai',
+    diet: 'nonveg',
+    allergens: [],
+    budget: 800,
+  },
+  {
+    email: 'meera.jain@twiggy.demo',
+    password: 'DemoPass123!',
+    name: 'Meera (Demo Jain)',
+    city: 'Delhi',
+    address: 'Connaught Place, New Delhi',
+    diet: 'jain',
+    allergens: ['dairy'],
+    budget: 600,
+  },
+];
 
 export interface RawRestaurant {
   id: string;
@@ -135,6 +180,42 @@ export async function seedDatabase(): Promise<{ restaurants: number; dishes: num
         `,
         dishValues,
       );
+    }
+
+    for (const demo of DEMO_ACCOUNTS) {
+      const existing = await client.query<{ id: string }>(
+        `SELECT id FROM users WHERE email = $1`,
+        [demo.email],
+      );
+      if (existing.rowCount === 0) {
+        const coords = resolveCityCoordinates(demo.city);
+        const passwordHash = await hashPassword(demo.password);
+        const userInsert = await client.query<{ id: string }>(
+          `
+          INSERT INTO users (email, password_hash, name, is_eval)
+          VALUES ($1, $2, $3, FALSE)
+          RETURNING id
+          `,
+          [demo.email, passwordHash, demo.name],
+        );
+        const userId = userInsert.rows[0]!.id;
+        await client.query(
+          `
+          INSERT INTO profiles (user_id, city, address, lat, lng, diet, allergens, default_budget)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          `,
+          [
+            userId,
+            coords.city,
+            demo.address,
+            coords.lat,
+            coords.lng,
+            demo.diet,
+            demo.allergens,
+            demo.budget,
+          ],
+        );
+      }
     }
   });
 

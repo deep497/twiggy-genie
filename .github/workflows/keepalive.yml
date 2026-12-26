@@ -1,0 +1,20 @@
+name: Keepalive Health Ping
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping live /health endpoint
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+        run: |
+          if [ -z "$PUBLIC_URL" ]; then
+            echo "PUBLIC_URL repository variable is not set yet; skipping ping."
+            exit 0
+          fi
+          curl -fsS --max-time 30 "${PUBLIC_URL%/}/health"

@@ -54,6 +54,7 @@ export async function streamChatTurn(
     onDone: (data: {
       sessionId: string;
       reply: string;
+      replyLanguage?: 'en-IN' | 'hi-IN';
       toolTrace: ToolTraceEntry[];
       cart: CartView | null;
       preview: OrderPreview | null;
@@ -118,6 +119,7 @@ export async function streamChatTurn(
         parsed as {
           sessionId: string;
           reply: string;
+          replyLanguage?: 'en-IN' | 'hi-IN';
           toolTrace: ToolTraceEntry[];
           cart: CartView | null;
           preview: OrderPreview | null;

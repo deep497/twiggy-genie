@@ -7,10 +7,15 @@ import {
   computeEffectiveConstraints,
 } from '../src/agent/guardrails.js';
 import {
+  detectMessageLanguage,
+  getSpeechLangTag,
+} from '../src/agent/language.js';
+import {
   evaluatePlaceOrderGate,
   isExplicitUserYes,
   type PreviewGateRecord,
 } from '../src/agent/orderGate.js';
+import { resolveSpeechLang, selectMatchingVoice } from '../web/src/utils/speech.js';
 import { createApp } from '../src/app.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { closePool, getPool } from '../src/db/pool.js';
@@ -245,5 +250,44 @@ describe('Web App Serving, SSE Order Tracking, Usuals & Chat Stream', () => {
     const bodyText = await res.text();
     expect(bodyText).toContain('event: done');
     expect(bodyText).toContain('search_restaurants');
+    expect(bodyText).toContain('"replyLanguage":"en-IN"');
+  });
+});
+
+describe('Language Default (English) & Voice Matching', () => {
+  it('defaults to English and switches to Hinglish/Hindi only when user writes Hinglish/Hindi', () => {
+    expect(detectMessageLanguage('Order something spicy under 300')).toBe('english');
+    expect(detectMessageLanguage('Yes')).toBe('english');
+    expect(detectMessageLanguage('Make it two')).toBe('english');
+    expect(detectMessageLanguage('Kuch spicy veg dikhao 300 ke andar')).toBe('hinglish');
+    expect(detectMessageLanguage('Haan order kar do')).toBe('hinglish');
+    expect(detectMessageLanguage('मुझे वेज खाना चाहिए')).toBe('hindi');
+
+    expect(getSpeechLangTag('Here are 3 options in Bengaluru.', 'english')).toBe('en-IN');
+    expect(getSpeechLangTag('Yeh rahe 3 options Bengaluru mein.', 'hinglish')).toBe('en-IN');
+    expect(getSpeechLangTag('यहाँ 3 विकल्प हैं।', 'hindi')).toBe('hi-IN');
+
+    expect(resolveSpeechLang('Here is your preview.', 'en-IN')).toBe('en-IN');
+    expect(resolveSpeechLang('आपका ऑर्डर तैयार है', 'en-IN')).toBe('hi-IN');
+
+    const voices = [
+      { lang: 'hi-IN', name: 'Microsoft Swara' },
+      { lang: 'en-US', name: 'Microsoft David' },
+      { lang: 'en-IN', name: 'Microsoft Neerja' },
+    ];
+    expect(selectMatchingVoice(voices, 'en-IN')?.name).toBe('Microsoft Neerja');
+    expect(selectMatchingVoice(voices, 'hi-IN')?.name).toBe('Microsoft Swara');
+    expect(selectMatchingVoice([{ lang: 'en-GB', name: 'UK' }], 'en-IN')?.name).toBe('UK');
+    expect(selectMatchingVoice([{ lang: 'hi-IN', name: 'Hindi' }], 'en-IN')).toBeUndefined();
+  });
+
+  it('logs in seeded demo accounts cleanly', async () => {
+    const login = await request(app).post('/api/auth/login').send({
+      email: 'asha.veg@twiggy.demo',
+      password: 'DemoPass123!',
+    });
+    expect(login.status).toBe(200);
+    expect(login.body.profile.city).toBe('Bengaluru');
+    expect(login.body.profile.diet).toBe('veg');
   });
 });
