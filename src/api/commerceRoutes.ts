@@ -1,0 +1,250 @@
+import { Router, type Response } from 'express';
+import { z } from 'zod';
+import {
+  addToCart,
+  cancelOrder,
+  clearCart,
+  getOrderById,
+  getRestaurantMenu,
+  listOrders,
+  previewOrder,
+  placeOrder,
+  searchRestaurants,
+  updateCartItemQuantity,
+  viewCart,
+} from '../domain/commerce.js';
+import { type AuthenticatedRequest, requireAuth } from './middleware/auth.js';
+
+function parseOptionalBool(val: unknown): boolean | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const low = val.trim().toLowerCase();
+    if (low === 'true' || low === '1') return true;
+    if (low === 'false' || low === '0') return false;
+  }
+  return undefined;
+}
+
+const searchQuerySchema = z.object({
+  city: z.string().optional(),
+  q: z.string().optional(),
+  query: z.string().optional(),
+  cuisine: z.string().optional(),
+  veg: z.unknown().optional(),
+  vegOnly: z.unknown().optional(),
+  veg_only: z.unknown().optional(),
+  maxPrice: z.coerce.number().int().positive().optional(),
+  max_price: z.coerce.number().int().positive().optional(),
+  priceBand: z.coerce.number().int().min(1).max(4).optional(),
+  price_band: z.coerce.number().int().min(1).max(4).optional(),
+  minRating: z.coerce.number().min(0).max(5).optional(),
+  min_rating: z.coerce.number().min(0).max(5).optional(),
+  maxEta: z.coerce.number().int().positive().optional(),
+  max_eta: z.coerce.number().int().positive().optional(),
+  maxEtaMinutes: z.coerce.number().int().positive().optional(),
+  max_eta_minutes: z.coerce.number().int().positive().optional(),
+  minSpice: z.coerce.number().int().min(0).max(5).optional(),
+  min_spice: z.coerce.number().int().min(0).max(5).optional(),
+  minSpiceLevel: z.coerce.number().int().min(0).max(5).optional(),
+  maxSpice: z.coerce.number().int().min(0).max(5).optional(),
+  max_spice: z.coerce.number().int().min(0).max(5).optional(),
+  maxSpiceLevel: z.coerce.number().int().min(0).max(5).optional(),
+  isOpen: z.unknown().optional(),
+  is_open: z.unknown().optional(),
+  includeClosed: z.unknown().optional(),
+  include_closed: z.unknown().optional(),
+  limit: z.coerce.number().int().min(1).max(120).optional(),
+});
+
+const menuQuerySchema = z.object({
+  q: z.string().optional(),
+  query: z.string().optional(),
+  veg: z.unknown().optional(),
+  vegOnly: z.unknown().optional(),
+  veg_only: z.unknown().optional(),
+  maxPrice: z.coerce.number().int().positive().optional(),
+  max_price: z.coerce.number().int().positive().optional(),
+  minSpice: z.coerce.number().int().min(0).max(5).optional(),
+  min_spice: z.coerce.number().int().min(0).max(5).optional(),
+  maxSpice: z.coerce.number().int().min(0).max(5).optional(),
+  max_spice: z.coerce.number().int().min(0).max(5).optional(),
+  includeUnsafe: z.unknown().optional(),
+  include_unsafe: z.unknown().optional(),
+});
+
+const addToCartSchema = z.object({
+  dishId: z.string().min(1).optional(),
+  dish_id: z.string().min(1).optional(),
+  quantity: z.number().int().min(1).max(50).optional().default(1),
+  replaceCart: z.boolean().optional(),
+  replace_cart: z.boolean().optional(),
+});
+
+const updateCartItemSchema = z.object({
+  quantity: z.number().int().min(0).max(50),
+});
+
+const previewOrderSchema = z.object({
+  deliveryAddress: z.string().max(300).optional(),
+  delivery_address: z.string().max(300).optional(),
+});
+
+const placeOrderSchema = z.object({
+  confirmationId: z.string().uuid().optional(),
+  confirmation_id: z.string().uuid().optional(),
+  highValueConfirmed: z.boolean().optional(),
+  high_value_confirmed: z.boolean().optional(),
+});
+
+const cancelOrderSchema = z.object({
+  reason: z.string().max(300).optional(),
+});
+
+export function createCommerceRouter(): Router {
+  const router = Router();
+
+  router.get('/api/restaurants', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const q = searchQuerySchema.parse(req.query);
+    const result = await searchRestaurants(req.userId!, {
+      city: q.city,
+      query: q.query ?? q.q,
+      cuisine: q.cuisine,
+      vegOnly: parseOptionalBool(q.vegOnly ?? q.veg_only ?? q.veg),
+      maxPrice: q.maxPrice ?? q.max_price,
+      priceBand: q.priceBand ?? q.price_band,
+      minRating: q.minRating ?? q.min_rating,
+      maxEtaMinutes: q.maxEtaMinutes ?? q.max_eta_minutes ?? q.maxEta ?? q.max_eta,
+      minSpiceLevel: q.minSpiceLevel ?? q.minSpice ?? q.min_spice,
+      maxSpiceLevel: q.maxSpiceLevel ?? q.maxSpice ?? q.max_spice,
+      isOpen: parseOptionalBool(q.isOpen ?? q.is_open),
+      includeClosed: parseOptionalBool(q.includeClosed ?? q.include_closed),
+      limit: q.limit,
+    });
+    res.status(200).json(result);
+  });
+
+  router.get(
+    '/api/restaurants/:id/menu',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const q = menuQuerySchema.parse(req.query);
+      const restaurantId = String(req.params.id);
+      const result = await getRestaurantMenu(req.userId!, restaurantId, {
+        query: q.query ?? q.q,
+        vegOnly: parseOptionalBool(q.vegOnly ?? q.veg_only ?? q.veg),
+        maxPrice: q.maxPrice ?? q.max_price,
+        minSpiceLevel: q.minSpice ?? q.min_spice,
+        maxSpiceLevel: q.maxSpice ?? q.max_spice,
+        includeUnsafe: parseOptionalBool(q.includeUnsafe ?? q.include_unsafe),
+      });
+      res.status(200).json(result);
+    },
+  );
+
+  router.get('/api/cart', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const cart = await viewCart(req.userId!);
+    res.status(200).json(cart);
+  });
+
+  router.post('/api/cart/items', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const body = addToCartSchema.parse(req.body);
+    const dishId = body.dishId ?? body.dish_id;
+    if (!dishId) {
+      res.status(400).json({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'dishId (or dish_id) is required.',
+        },
+      });
+      return;
+    }
+    const cart = await addToCart(req.userId!, {
+      dishId,
+      quantity: body.quantity,
+      replaceCart: body.replaceCart ?? body.replace_cart ?? false,
+    });
+    res.status(200).json(cart);
+  });
+
+  router.patch(
+    '/api/cart/items/:dishId',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const body = updateCartItemSchema.parse(req.body);
+      const cart = await updateCartItemQuantity(
+        req.userId!,
+        String(req.params.dishId),
+        body.quantity,
+      );
+      res.status(200).json(cart);
+    },
+  );
+
+  router.delete(
+    '/api/cart/items/:dishId',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const cart = await updateCartItemQuantity(req.userId!, String(req.params.dishId), 0);
+      res.status(200).json(cart);
+    },
+  );
+
+  router.delete('/api/cart', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const cart = await clearCart(req.userId!);
+    res.status(200).json(cart);
+  });
+
+  router.post(
+    '/api/orders/preview',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const body = previewOrderSchema.parse(req.body ?? {});
+      const preview = await previewOrder(req.userId!, {
+        deliveryAddress: body.deliveryAddress ?? body.delivery_address,
+      });
+      res.status(200).json(preview);
+    },
+  );
+
+  router.post('/api/orders', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const body = placeOrderSchema.parse(req.body);
+    const confirmationId = body.confirmationId ?? body.confirmation_id;
+    if (!confirmationId) {
+      res.status(400).json({
+        error: {
+          code: 'CONFIRMATION_REQUIRED',
+          message: 'confirmationId (or confirmation_id) from preview_order is required.',
+        },
+      });
+      return;
+    }
+    const order = await placeOrder(req.userId!, {
+      confirmationId,
+      highValueConfirmed: body.highValueConfirmed ?? body.high_value_confirmed,
+    });
+    res.status(201).json(order);
+  });
+
+  router.get('/api/orders', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const orders = await listOrders(req.userId!);
+    res.status(200).json({ orders });
+  });
+
+  router.get('/api/orders/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const order = await getOrderById(req.userId!, String(req.params.id));
+    res.status(200).json(order);
+  });
+
+  router.post(
+    '/api/orders/:id/cancel',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const body = cancelOrderSchema.parse(req.body ?? {});
+      const order = await cancelOrder(req.userId!, String(req.params.id), body.reason);
+      res.status(200).json(order);
+    },
+  );
+
+  return router;
+}
