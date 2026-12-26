@@ -6,6 +6,7 @@ import {
   streamChatTurn,
 } from './api';
 import { AuthScreen } from './components/AuthScreen';
+import { GroupOrderPanel } from './components/GroupOrderPanel';
 import { OrderTracker } from './components/OrderTracker';
 import { ProfileModal } from './components/ProfileModal';
 import type {
@@ -17,6 +18,7 @@ import type {
   ToolTraceEntry,
   User,
   UsualRecommendation,
+  WeatherSuggestion,
 } from './types';
 
 const STORAGE_KEY = 'twiggy_genie_auth';
@@ -44,11 +46,29 @@ export function App() {
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [activeOrder, setActiveOrder] = useState<OrderView | null>(null);
   const [usuals, setUsuals] = useState<UsualRecommendation[]>([]);
+  const [weatherSuggestion, setWeatherSuggestion] = useState<WeatherSuggestion | null>(null);
   const [mealPeriod, setMealPeriod] = useState<string>('Today');
   const [sidebarTab, setSidebarTab] = useState<'cart' | 'orders'>('cart');
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [groupShareCode, setGroupShareCode] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('group');
+  });
+  const [showGroupModal, setShowGroupModal] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(params.get('group'));
+  });
   const [voiceOut, setVoiceOut] = useState(false);
   const [listening, setListening] = useState(false);
+
+  const hasSpeechRecognition =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition ||
+        (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition,
+    );
+  const hasSpeechSynthesis =
+    typeof window !== 'undefined' && 'speechSynthesis' in window;
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -71,6 +91,7 @@ export function App() {
     }
     setUsuals(recRes.usuals);
     setMealPeriod(recRes.meal_period);
+    setWeatherSuggestion(recRes.weather ?? null);
   }, []);
 
   useEffect(() => {
@@ -325,7 +346,18 @@ export function App() {
   }
 
   if (!token || !user || !profile) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+    return (
+      <>
+        <AuthScreen onAuthenticated={handleAuthenticated} />
+        {showGroupModal && (
+          <GroupOrderPanel
+            token={null}
+            initialShareCode={groupShareCode ?? undefined}
+            onClose={() => setShowGroupModal(false)}
+          />
+        )}
+      </>
+    );
   }
 
   return (
@@ -348,12 +380,24 @@ export function App() {
           </div>
         </div>
         <div className="topbar-actions">
+          {hasSpeechSynthesis && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setVoiceOut((v) => !v)}
+            >
+              Voice Out: {voiceOut ? 'On' : 'Off'}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={() => setVoiceOut((v) => !v)}
+            onClick={() => {
+              setGroupShareCode(null);
+              setShowGroupModal(true);
+            }}
           >
-            Voice Out: {voiceOut ? 'On' : 'Off'}
+            Group Order
           </button>
           <button
             type="button"
@@ -391,6 +435,20 @@ export function App() {
             <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--muted)' }}>
               Quick picks:
             </span>
+            {weatherSuggestion && (
+              <button
+                type="button"
+                className="chip selected"
+                disabled={sending}
+                onClick={() => void sendMessage(weatherSuggestion.suggested_prompt)}
+                title={weatherSuggestion.suggestion_text}
+              >
+                {weatherSuggestion.temp_c !== null
+                  ? `${weatherSuggestion.temp_c}°C ${weatherSuggestion.condition}`
+                  : weatherSuggestion.meal_period}
+                : {weatherSuggestion.meal_period} Pick
+              </button>
+            )}
             {usuals.length > 0 ? (
               usuals.map((u) => (
                 <button
@@ -529,15 +587,17 @@ export function App() {
           )}
 
           <form className="composer" onSubmit={handleSubmit}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={handleVoiceIn}
-              disabled={sending}
-              title="Voice input"
-            >
-              {listening ? 'Listening...' : 'Mic'}
-            </button>
+            {hasSpeechRecognition && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleVoiceIn}
+                disabled={sending}
+                title="Voice input"
+              >
+                {listening ? 'Listening...' : 'Mic'}
+              </button>
+            )}
             <input
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
@@ -716,8 +776,29 @@ export function App() {
             setUser(u);
             setProfile(p);
             void apiRequest<RecommendationsResponse>('/api/recommendations', { token })
-              .then((r) => setUsuals(r.usuals))
+              .then((r) => {
+                setUsuals(r.usuals);
+                setWeatherSuggestion(r.weather ?? null);
+              })
               .catch(() => undefined);
+          }}
+        />
+      )}
+
+      {showGroupModal && (
+        <GroupOrderPanel
+          token={token}
+          initialShareCode={groupShareCode ?? undefined}
+          defaultRestaurantId={cart?.restaurant?.id}
+          userCity={profile.city}
+          defaultName={user.name}
+          defaultDiet={profile.diet}
+          defaultAllergens={profile.allergens}
+          onClose={() => setShowGroupModal(false)}
+          onOrderPlaced={(ord) => {
+            setActiveOrder(ord);
+            setOrders((prev) => [ord, ...prev.filter((o) => o.id !== ord.id)]);
+            setSidebarTab('orders');
           }}
         />
       )}

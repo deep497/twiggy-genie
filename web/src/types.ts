@@ -150,3 +150,57 @@ export interface UsualRecommendation {
   order_count: number;
   prompt_label: string;
 }
+
+export interface WeatherSuggestion {
+  city: string;
+  meal_period: string;
+  temp_c: number | null;
+  condition: string;
+  source: 'open-meteo' | 'fallback';
+  suggestion_text: string;
+  suggested_prompt: string;
+}
+
+export interface GroupAllergenConflict {
+  allergen: string;
+  dish_id: string;
+  dish_name: string;
+  added_by: string;
+  affected_participants: string[];
+  warning: string;
+}
+
+export interface GroupOrderView {
+  id: string;
+  share_code: string;
+  status: 'OPEN' | 'PLACED' | 'CANCELLED';
+  order_id: string | null;
+  is_host: boolean;
+  host_name: string;
+  restaurant: {
+    id: string;
+    name: string;
+    city: string;
+    cuisine: string;
+    is_open: boolean;
+  };
+  items: Array<{
+    id: string;
+    dish_id: string;
+    dish_name: string;
+    unit_price: number;
+    quantity: number;
+    line_total: number;
+    participant_name: string;
+    participant_diet: Diet;
+    participant_allergens: string[];
+    allergens: string[];
+    veg_type: string;
+  }>;
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  eta_minutes: number;
+  allergen_conflicts: GroupAllergenConflict[];
+  requires_high_value_confirmation: boolean;
+}

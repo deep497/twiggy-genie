@@ -6,6 +6,7 @@ import express, { type Express, type Request, type Response } from 'express';
 import { createAuthRouter, type AuthRouterOptions } from './api/authRoutes.js';
 import { createChatRouter } from './api/chatRoutes.js';
 import { createCommerceRouter } from './api/commerceRoutes.js';
+import { createGroupRouter } from './api/groupRoutes.js';
 import { errorHandler } from './api/middleware/errorHandler.js';
 import { getPool } from './db/pool.js';
 import { McpSessionManager } from './mcp/httpHandler.js';
@@ -28,16 +29,19 @@ export function createApp(options: CreateAppOptions = {}): Express {
   );
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/api/health', async (_req: Request, res: Response) => {
+  const healthHandler = async (_req: Request, res: Response) => {
     await getPool().query('SELECT 1');
     res.status(200).json({ status: 'ok', service: 'twiggy-genie' });
-  });
+  };
+  app.get('/health', healthHandler);
+  app.get('/api/health', healthHandler);
 
   app.all('/mcp', mcpManager.handleRequest);
 
   app.use(createAuthRouter(options));
   app.use(createCommerceRouter());
   app.use(createChatRouter());
+  app.use(createGroupRouter());
 
   // Serve built React Vite app when web/dist exists
   const webDist = path.resolve(__dirname, '../../web/dist');

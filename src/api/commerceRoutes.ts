@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { verifyUserToken } from '../domain/auth.js';
+import { getUserWithProfile, verifyUserToken } from '../domain/auth.js';
 import {
   addToCart,
   advanceOrderStage,
@@ -17,6 +17,7 @@ import {
   viewCart,
 } from '../domain/commerce.js';
 import { AppError } from '../domain/errors.js';
+import { getTimeAndWeatherSuggestion } from '../domain/weather.js';
 import { type AuthenticatedRequest, requireAuth } from './middleware/auth.js';
 
 function parseOptionalBool(val: unknown): boolean | undefined {
@@ -334,8 +335,20 @@ export function createCommerceRouter(): Router {
     '/api/recommendations',
     requireAuth,
     async (req: AuthenticatedRequest, res: Response) => {
-      const data = await getUsualRecommendations(req.userId!);
-      res.status(200).json(data);
+      const [{ profile }, usualData] = await Promise.all([
+        getUserWithProfile(req.userId!),
+        getUsualRecommendations(req.userId!),
+      ]);
+      const weather = await getTimeAndWeatherSuggestion({
+        city: profile.city,
+        lat: profile.lat,
+        lng: profile.lng,
+        budget: profile.default_budget,
+      });
+      res.status(200).json({
+        ...usualData,
+        weather,
+      });
     },
   );
 

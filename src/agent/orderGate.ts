@@ -14,7 +14,7 @@ const DISQUALIFYING_PATTERNS: RegExp[] = [
 ];
 
 const EXPLICIT_YES_PATTERN =
-  /^(?:(?:please|pls|ok|okay|ji|bro|genie|yes|yeah|yep|yup|sure|haan|ha|haanji|ha\s+ji|theek\s+hai|thik\s+hai)[,\s]+)*(?:yes|yeah|yep|yup|sure|confirm|confirmed|proceed|go\s+ahead|place\s+(?:the\s+|this\s+)?order|place\s+it|order\s+it|order\s+now|do\s+it|book\s+it|haan|ha|haanji|ha\s+ji|theek\s+hai|thik\s+hai|kar\s+do|order\s+kar\s+do|pakka|bilkul|approved)(?:[,\s]+(?:please|pls|ji|confirm|place\s+(?:the\s+|this\s+)?order|order\s+kar\s+do|kar\s+do|hai))*[!.]*$/i;
+  /^(?:(?:please|pls|ok|okay|ji|bro|genie|yes|yeah|yep|yup|sure|haan|ha|haanji|ha\s+ji|theek\s+hai|thik\s+hai|bilkul|pakka)[,\s]+)*(?:yes|yeah|yep|yup|sure|confirm|confirmed|proceed|go\s+ahead|place\s+(?:the\s+|this\s+)?order|place\s+it|order\s+it|order\s+now|do\s+it|book\s+it|haan|ha|haanji|ha\s+ji|theek\s+hai|thik\s+hai|kar\s+do|order\s+kar\s+do|pakka|bilkul|approved)(?:[,\s]+(?:please|pls|ji|confirm|place\s+(?:the\s+|this\s+)?order|order\s+kar\s+do|kar\s+do|hai))*[!.]*$/i;
 
 /**
  * Code-level confirmation check: ONLY the user's own message text is evaluated.

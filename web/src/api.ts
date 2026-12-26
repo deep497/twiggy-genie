@@ -6,6 +6,7 @@ import type {
   ToolTraceEntry,
   User,
   UsualRecommendation,
+  WeatherSuggestion,
 } from './types';
 
 export async function apiRequest<T>(
@@ -173,4 +174,5 @@ export type AuthSessionResponse = {
 export type RecommendationsResponse = {
   meal_period: string;
   usuals: UsualRecommendation[];
+  weather?: WeatherSuggestion;
 };

@@ -66,10 +66,12 @@ export function computeEffectiveConstraints(
       }
     }
 
-    // Extract latest stated budget ("under 300", "under Rs 150", "below 350", "budget 400")
-    const budgetMatch = msg.match(
-      /\b(?:under|below|within|max|budget(?:\s+of)?|less\s+than)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})\b/i,
-    );
+    // Extract latest stated budget ("under 300", "under Rs 150", "300 ke andar", "300 tak")
+    const budgetMatch =
+      msg.match(
+        /\b(?:under|below|within|max|budget(?:\s+of)?|less\s+than)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})\b/i,
+      ) ??
+      msg.match(/\b(?:rs\.?|inr|₹)?\s*(\d{2,5})\s*(?:ke\s+andar|tak|se\s+kam)\b/i);
     if (budgetMatch?.[1]) {
       const val = Number(budgetMatch[1]);
       if (Number.isFinite(val) && val > 0) {
@@ -77,10 +79,11 @@ export function computeEffectiveConstraints(
       }
     }
 
-    // Extract latest stated ETA ("in 30 minutes", "within 25 mins", "under 30 min")
-    const etaMatch = msg.match(
-      /\b(?:in|within|under|arrives?\s+in)\s*(\d{1,3})\s*(?:minutes?|mins?)\b/i,
-    );
+    // Extract latest stated ETA ("in 30 minutes", "30 min mein", "under 30 min")
+    const etaMatch =
+      msg.match(
+        /\b(?:in|within|under|arrives?\s+in)\s*(\d{1,3})\s*(?:minutes?|mins?)\b/i,
+      ) ?? msg.match(/\b(\d{1,3})\s*(?:minutes?|mins?)\s*(?:mein|me|ke\s+andar)\b/i);
     if (etaMatch?.[1]) {
       const val = Number(etaMatch[1]);
       if (Number.isFinite(val) && val > 0) {
