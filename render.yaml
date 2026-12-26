@@ -4,7 +4,7 @@ services:
     runtime: node
     region: singapore
     plan: free
-    buildCommand: npm install && npm --prefix web install && npm run build:all
+    buildCommand: npm install --include=dev && npm --prefix web install --include=dev && npm run build:all
     startCommand: npm run db:migrate && npm run db:seed && npm start
     healthCheckPath: /health
     envVars:
