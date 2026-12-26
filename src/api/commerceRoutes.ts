@@ -76,7 +76,7 @@ const menuQuerySchema = z.object({
 const addToCartSchema = z.object({
   dishId: z.string().min(1).optional(),
   dish_id: z.string().min(1).optional(),
-  quantity: z.number().int().min(1).max(50).optional().default(1),
+  quantity: z.number().int().min(0).max(50).optional().default(1),
   replaceCart: z.boolean().optional(),
   replace_cart: z.boolean().optional(),
 });
@@ -88,6 +88,8 @@ const updateCartItemSchema = z.object({
 const previewOrderSchema = z.object({
   deliveryAddress: z.string().max(300).optional(),
   delivery_address: z.string().max(300).optional(),
+  budgetLimit: z.number().int().positive().optional(),
+  budget_limit: z.number().int().positive().optional(),
 });
 
 const placeOrderSchema = z.object({
@@ -202,6 +204,7 @@ export function createCommerceRouter(): Router {
       const body = previewOrderSchema.parse(req.body ?? {});
       const preview = await previewOrder(req.userId!, {
         deliveryAddress: body.deliveryAddress ?? body.delivery_address,
+        budgetLimit: body.budgetLimit ?? body.budget_limit,
       });
       res.status(200).json(preview);
     },

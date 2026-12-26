@@ -15,6 +15,7 @@ import {
 import { evaluateDishSafety, type SafetyBlockReason } from './safety.js';
 
 export const HIGH_VALUE_THRESHOLD_INR = 2000;
+export const CONFIRMATION_TTL_MINUTES = 5;
 
 interface RestaurantRow {
   id: string;
@@ -364,6 +365,13 @@ export interface CartItemView {
   safety_reasons: SafetyBlockReason[];
 }
 
+export interface BudgetStatus {
+  default_budget: number;
+  within_budget: boolean;
+  over_budget_by: number;
+  warning: string | null;
+}
+
 export interface CartView {
   cart_id: string | null;
   restaurant: {
@@ -379,7 +387,21 @@ export interface CartView {
   delivery_fee: number;
   total: number;
   eta_minutes: number | null;
+  budget_status: BudgetStatus;
   requires_high_value_confirmation: boolean;
+}
+
+function buildBudgetStatus(total: number, defaultBudget: number): BudgetStatus {
+  const overBy = Math.max(0, total - defaultBudget);
+  const withinBudget = overBy === 0;
+  return {
+    default_budget: defaultBudget,
+    within_budget: withinBudget,
+    over_budget_by: overBy,
+    warning: withinBudget
+      ? null
+      : `Cart total Rs ${total} exceeds your default budget of Rs ${defaultBudget} by Rs ${overBy}.`,
+  };
 }
 
 async function loadCartViewWithProfile(
@@ -425,6 +447,7 @@ async function loadCartViewWithProfile(
       delivery_fee: 0,
       total: 0,
       eta_minutes: null,
+      budget_status: buildBudgetStatus(0, profile.default_budget),
       requires_high_value_confirmation: false,
     };
   }
@@ -456,6 +479,7 @@ async function loadCartViewWithProfile(
       delivery_fee: 0,
       total: 0,
       eta_minutes: null,
+      budget_status: buildBudgetStatus(0, profile.default_budget),
       requires_high_value_confirmation: false,
     };
   }
@@ -511,6 +535,7 @@ async function loadCartViewWithProfile(
     delivery_fee: deliveryFee,
     total,
     eta_minutes: eta.etaMinutes,
+    budget_status: buildBudgetStatus(total, profile.default_budget),
     requires_high_value_confirmation: total > HIGH_VALUE_THRESHOLD_INR,
   };
 }
@@ -525,8 +550,16 @@ export async function addToCart(
   input: { dishId: string; quantity?: number; replaceCart?: boolean },
 ): Promise<CartView> {
   const quantity = input.quantity ?? 1;
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
-    throw new AppError(400, 'INVALID_QUANTITY', 'Quantity must be an integer between 1 and 50.');
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > 50) {
+    throw new AppError(
+      400,
+      'INVALID_QUANTITY',
+      'Quantity must be an integer between 0 and 50 (use 0 to remove an item).',
+    );
+  }
+
+  if (quantity === 0) {
+    return updateCartItemQuantity(userId, input.dishId, 0);
   }
 
   const { profile } = await getUserWithProfile(userId);
@@ -748,13 +781,16 @@ export interface OrderPreview {
   total: number;
   eta_minutes: number;
   delivery_address: string;
+  warnings: string[];
+  budget_status: BudgetStatus;
+  requires_extra_confirmation: boolean;
   requires_high_value_confirmation: boolean;
   high_value_threshold: number;
 }
 
 export async function previewOrder(
   userId: string,
-  input: { deliveryAddress?: string } = {},
+  input: { deliveryAddress?: string; budgetLimit?: number } = {},
 ): Promise<OrderPreview> {
   const { profile } = await getUserWithProfile(userId);
   const cart = await loadCartViewWithProfile(userId, profile);
@@ -787,11 +823,32 @@ export async function previewOrder(
     );
   }
 
-  const deliveryAddress = input.deliveryAddress?.trim() || profile.address;
+  const customAddress = input.deliveryAddress?.trim();
+  const usedProfileAddress = !customAddress;
+  const deliveryAddress = customAddress || profile.address;
   const requiresHighValue = cart.total > HIGH_VALUE_THRESHOLD_INR;
   const maxPrepMinutes = Math.max(...cart.items.map((i) => i.prep_minutes));
 
-  const snapshot = {
+  const warnings: string[] = [];
+  if (!cart.budget_status.within_budget && cart.budget_status.warning) {
+    warnings.push(cart.budget_status.warning);
+  }
+  if (
+    input.budgetLimit !== undefined &&
+    input.budgetLimit > 0 &&
+    cart.total > input.budgetLimit
+  ) {
+    warnings.push(
+      `Order total Rs ${cart.total} exceeds your stated budget limit of Rs ${input.budgetLimit} by Rs ${cart.total - input.budgetLimit}.`,
+    );
+  }
+  if (requiresHighValue) {
+    warnings.push(
+      `High-value order: total Rs ${cart.total} exceeds Rs ${HIGH_VALUE_THRESHOLD_INR} and requires explicit extra confirmation before placing.`,
+    );
+  }
+
+  const snapshot: ConfirmationSnapshot = {
     restaurant_id: cart.restaurant.id,
     restaurant_name: cart.restaurant.name,
     items: cart.items.map((i) => ({
@@ -808,6 +865,7 @@ export async function previewOrder(
     max_prep_minutes: maxPrepMinutes,
     eta_minutes: cart.eta_minutes,
     delivery_address: deliveryAddress,
+    used_profile_address: usedProfileAddress,
     delivery_lat: profile.lat,
     delivery_lng: profile.lng,
   };
@@ -818,10 +876,17 @@ export async function previewOrder(
     INSERT INTO confirmations (
       user_id, restaurant_id, cart_snapshot, total_amount, requires_high_value_ack, expires_at
     )
-    VALUES ($1, $2, $3::jsonb, $4, $5, NOW() + INTERVAL '10 minutes')
+    VALUES ($1, $2, $3::jsonb, $4, $5, NOW() + ($6::int * INTERVAL '1 minute'))
     RETURNING id, expires_at
     `,
-    [userId, cart.restaurant.id, JSON.stringify(snapshot), cart.total, requiresHighValue],
+    [
+      userId,
+      cart.restaurant.id,
+      JSON.stringify(snapshot),
+      cart.total,
+      requiresHighValue,
+      CONFIRMATION_TTL_MINUTES,
+    ],
   );
 
   const row = res.rows[0]!;
@@ -839,6 +904,9 @@ export async function previewOrder(
     total: cart.total,
     eta_minutes: cart.eta_minutes,
     delivery_address: deliveryAddress,
+    warnings,
+    budget_status: cart.budget_status,
+    requires_extra_confirmation: requiresHighValue,
     requires_high_value_confirmation: requiresHighValue,
     high_value_threshold: HIGH_VALUE_THRESHOLD_INR,
   };
@@ -861,6 +929,7 @@ interface ConfirmationSnapshot {
   max_prep_minutes: number;
   eta_minutes: number;
   delivery_address: string;
+  used_profile_address?: boolean;
   delivery_lat: number;
   delivery_lng: number;
 }
@@ -954,6 +1023,49 @@ function formatOrderView(
   };
 }
 
+export async function getConfirmationForUser(
+  userId: string,
+  confirmationId: string,
+): Promise<{
+  id: string;
+  total_amount: number;
+  requires_high_value_ack: boolean;
+  expires_at: Date;
+  used_at: Date | null;
+}> {
+  const pool = getPool();
+  const res = await pool.query<{
+    id: string;
+    user_id: string;
+    total_amount: number;
+    requires_high_value_ack: boolean;
+    expires_at: Date;
+    used_at: Date | null;
+  }>(
+    `SELECT id, user_id, total_amount, requires_high_value_ack, expires_at, used_at FROM confirmations WHERE id = $1`,
+    [confirmationId],
+  );
+  const conf = res.rows[0];
+  if (!conf || conf.user_id !== userId) {
+    throw new AppError(404, 'CONFIRMATION_NOT_FOUND', 'Confirmation not found.');
+  }
+  if (conf.used_at !== null) {
+    throw new AppError(
+      409,
+      'CONFIRMATION_ALREADY_USED',
+      'This confirmation ID has already been used.',
+    );
+  }
+  if (new Date(conf.expires_at).getTime() <= Date.now()) {
+    throw new AppError(
+      409,
+      'CONFIRMATION_EXPIRED',
+      'This confirmation ID has expired. Call preview_order again.',
+    );
+  }
+  return conf;
+}
+
 export async function placeOrder(
   userId: string,
   input: { confirmationId: string; highValueConfirmed?: boolean },
@@ -1004,15 +1116,18 @@ export async function placeOrder(
       );
     }
 
-    if (conf.requires_high_value_ack && input.highValueConfirmed !== true) {
+    const snapshot = conf.cart_snapshot;
+
+    // Check if user's profile address/coordinates changed since preview
+    if (
+      snapshot.delivery_lat !== profile.lat ||
+      snapshot.delivery_lng !== profile.lng ||
+      (snapshot.used_profile_address && snapshot.delivery_address !== profile.address)
+    ) {
       throw new AppError(
         409,
-        'HIGH_VALUE_CONFIRMATION_REQUIRED',
-        `Order total is Rs ${conf.total_amount}, which exceeds Rs ${HIGH_VALUE_THRESHOLD_INR}. Please ask the user to confirm this high-value order again (highValueConfirmed=true).`,
-        {
-          totalAmount: conf.total_amount,
-          threshold: HIGH_VALUE_THRESHOLD_INR,
-        },
+        'ADDRESS_CHANGED',
+        'Your delivery address or coordinates changed after preview_order. Call preview_order again.',
       );
     }
 
@@ -1045,7 +1160,6 @@ export async function placeOrder(
       [userId],
     );
 
-    const snapshot = conf.cart_snapshot;
     const snapSig = [...snapshot.items]
       .sort((a, b) => a.dish_id.localeCompare(b.dish_id))
       .map((i) => `${i.dish_id}:${i.quantity}`)
@@ -1067,7 +1181,7 @@ export async function placeOrder(
       );
     }
 
-    // Re-evaluate safety on every dish in snapshot
+    // Re-evaluate safety and live prices on every dish in snapshot
     const dishIds = snapshot.items.map((i) => i.dish_id);
     const dishesRes = await client.query<DishRow>(
       `SELECT * FROM dishes WHERE id = ANY($1::text[])`,
@@ -1075,6 +1189,7 @@ export async function placeOrder(
     );
     const dishMap = new Map(dishesRes.rows.map((d) => [d.id, d]));
 
+    let liveSubtotal = 0;
     for (const item of snapshot.items) {
       const dish = dishMap.get(item.dish_id);
       if (!dish) {
@@ -1087,6 +1202,38 @@ export async function placeOrder(
           reasons: safety.reasons,
         });
       }
+      if (dish.price !== item.unit_price) {
+        throw new AppError(
+          409,
+          'PRICE_CHANGED',
+          `Price of "${dish.name}" changed from Rs ${item.unit_price} to Rs ${dish.price}. Call preview_order again.`,
+        );
+      }
+      liveSubtotal += dish.price * item.quantity;
+    }
+
+    const liveTotal = liveSubtotal + computeDeliveryFee(liveSubtotal);
+    if (liveTotal !== conf.total_amount) {
+      throw new AppError(
+        409,
+        'PRICE_CHANGED',
+        `Order total changed from Rs ${conf.total_amount} to Rs ${liveTotal}. Call preview_order again.`,
+      );
+    }
+
+    if (
+      (conf.requires_high_value_ack || liveTotal > HIGH_VALUE_THRESHOLD_INR) &&
+      input.highValueConfirmed !== true
+    ) {
+      throw new AppError(
+        409,
+        'HIGH_VALUE_CONFIRMATION_REQUIRED',
+        `Order total is Rs ${conf.total_amount}, which exceeds Rs ${HIGH_VALUE_THRESHOLD_INR}. Please ask the user to explicitly confirm this high-value order, then call place_order again with confirm_high_value=true.`,
+        {
+          totalAmount: conf.total_amount,
+          threshold: HIGH_VALUE_THRESHOLD_INR,
+        },
+      );
     }
 
     const placedAt = new Date();

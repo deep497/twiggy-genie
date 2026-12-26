@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { closePool, getPool } from '../src/db/pool.js';
 import { runMigrations } from '../src/db/migrate.js';
-import { seedDatabase } from '../src/db/seed.js';
+import { ensureSeeded } from '../src/db/seed.js';
 import { CANONICAL_ALLERGENS } from '../src/domain/safety.js';
 
 const app = createApp();
@@ -26,7 +26,7 @@ async function createEvalToken(body: {
 
 beforeAll(async () => {
   await runMigrations();
-  await seedDatabase();
+  await ensureSeeded();
 });
 
 afterAll(async () => {

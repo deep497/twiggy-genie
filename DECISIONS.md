@@ -27,3 +27,14 @@
 9. **Database & Migrations**:
    - Neon Postgres via `pg` (`Pool` with SSL enabled when connecting to Neon / non-localhost).
    - SQL migration files in `src/db/migrations/` tracked in a `schema_migrations` table, run via `scripts/migrate.ts` (and exposed programmatically for tests).
+
+## Phase 2
+
+10. **Stateful Per-User Streamable HTTP MCP Sessions**:
+    - `/mcp` uses stateful `StreamableHTTPServerTransport` sessions (`mcp-session-id`) bound strictly to the authenticated `userId` from the Bearer JWT. Any mismatch between the session owner and token `userId` returns `403`. Stateful sessions enable server-initiated MCP form elicitation (`server.server.elicitInput`) and SSE streams while keeping idle cleanup (30 min TTL).
+11. **5-Minute Bound Confirmations & Live Re-Verification**:
+    - `preview_order` creates a single-use `confirmations` row expiring in 5 minutes (`CONFIRMATION_TTL_MINUTES = 5`) bound to `user_id`, `restaurant_id`, cart items/quantities, live `total_amount`, and `delivery_address`/`lat`/`lng`.
+    - `place_order` locks the `confirmations` row with `SELECT ... FOR UPDATE`, re-checks open/closed status, live dish prices, current profile diet/allergens, address/coordinates, and cart parity, and consumes `used_at` atomically in one transaction so concurrent double calls cannot create two orders.
+12. **Untrusted Catalog Data Sanitization**:
+    - `src/domain/sanitize.ts` strips directive/instruction-like patterns from restaurant/dish text before returning MCP tool payloads and labels catalog payloads with `UNTRUSTED_CATALOG_DATA`. Safety decisions never consult free-text descriptions.
+

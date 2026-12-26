@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { withTransaction } from './pool.js';
+import { getPool, withTransaction } from './pool.js';
 
 export interface RawRestaurant {
   id: string;
@@ -139,4 +139,18 @@ export async function seedDatabase(): Promise<{ restaurants: number; dishes: num
   });
 
   return { restaurants: restaurants.length, dishes: dishes.length };
+}
+
+export async function ensureSeeded(): Promise<{ restaurants: number; dishes: number }> {
+  const pool = getPool();
+  const [rRes, dRes] = await Promise.all([
+    pool.query<{ cnt: string }>('SELECT COUNT(*)::text AS cnt FROM restaurants'),
+    pool.query<{ cnt: string }>('SELECT COUNT(*)::text AS cnt FROM dishes'),
+  ]);
+  const rCount = Number(rRes.rows[0]?.cnt ?? 0);
+  const dCount = Number(dRes.rows[0]?.cnt ?? 0);
+  if (rCount >= 120 && dCount >= 3000) {
+    return { restaurants: rCount, dishes: dCount };
+  }
+  return seedDatabase();
 }

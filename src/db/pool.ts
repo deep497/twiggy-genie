@@ -15,7 +15,13 @@ export function getPool(): Pool {
     ssl: isLocal ? false : { rejectUnauthorized: false },
     max: 10,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 15_000,
+    connectionTimeoutMillis: 20_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+  });
+
+  pool.on('error', (err) => {
+    console.warn('Postgres pool background client error:', err.message);
   });
 
   return pool;
