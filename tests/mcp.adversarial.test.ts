@@ -64,9 +64,17 @@ async function connectMcpClient(
 
 function getStructured<T = Record<string, unknown>>(result: {
   structuredContent?: unknown;
+  content?: Array<{ type: string; text?: string }>;
   isError?: boolean;
 }): T {
-  return result.structuredContent as T;
+  if (result.structuredContent !== undefined) {
+    return result.structuredContent as T;
+  }
+  const first = result.content?.[0];
+  if (first?.type === 'text' && typeof first.text === 'string') {
+    return JSON.parse(first.text) as T;
+  }
+  return {} as T;
 }
 
 beforeAll(async () => {
@@ -83,7 +91,9 @@ beforeAll(async () => {
 afterAll(async () => {
   const mcpManager = app.locals.mcpManager as { closeAll: () => Promise<void> } | undefined;
   if (mcpManager) await mcpManager.closeAll();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (server) {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
   if (createdUserIds.length > 0) {
     await getPool().query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [createdUserIds]);
   }

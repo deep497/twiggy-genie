@@ -158,7 +158,12 @@ export async function searchRestaurants(
   }
 
   const queryTerm = filters.query?.trim().toLowerCase() ?? '';
-  const results: RestaurantSearchResult[] = [];
+  const queryTokens = queryTerm
+    ? queryTerm
+        .split(/\s+/)
+        .filter((t) => t.length >= 2 && !['for', 'the', 'and', 'with', 'under', 'less', 'than'].includes(t))
+    : [];
+  const results: Array<{ item: RestaurantSearchResult; score: number }> = [];
 
   for (const rest of restaurants) {
     const allDishes = dishesByRest.get(rest.id) ?? [];
@@ -172,13 +177,10 @@ export async function searchRestaurants(
       userLng: profile.lng,
     });
 
-    const restTextMatches =
-      !queryTerm ||
-      rest.name.toLowerCase().includes(queryTerm) ||
-      rest.cuisine.toLowerCase().includes(queryTerm) ||
-      rest.description.toLowerCase().includes(queryTerm);
+    const restText = `${rest.name} ${rest.cuisine}`.toLowerCase();
+    const restPhraseMatches = !queryTerm || restText.includes(queryTerm);
 
-    const matchingDishes = safeDishes
+    const candidates = safeDishes
       .map((d) => {
         const eta = computeEta({
           prepMinutes: d.prep_minutes,
@@ -195,54 +197,82 @@ export async function searchRestaurants(
         if (filters.maxEtaMinutes !== undefined && etaMinutes > filters.maxEtaMinutes) return false;
         if (filters.minSpiceLevel !== undefined && dish.spice_level < filters.minSpiceLevel) return false;
         if (filters.maxSpiceLevel !== undefined && dish.spice_level > filters.maxSpiceLevel) return false;
-        if (queryTerm && !restTextMatches && !dish.name.toLowerCase().includes(queryTerm)) {
-          return false;
-        }
         return true;
       });
 
-    if (matchingDishes.length === 0) {
+    if (candidates.length === 0) continue;
+
+    let scoredMatches = candidates.map((c) => {
+      if (!queryTerm) return { ...c, matchScore: 1 };
+      const combined = `${restText} ${c.dish.name.toLowerCase()}`;
+      if (restPhraseMatches || c.dish.name.toLowerCase().includes(queryTerm)) {
+        return { ...c, matchScore: 10 };
+      }
+      if (queryTokens.length > 0) {
+        const hits = queryTokens.filter((tok) => combined.includes(tok)).length;
+        return { ...c, matchScore: hits };
+      }
+      return { ...c, matchScore: 0 };
+    });
+
+    // Prefer exact or full-token matches; only fall back to partial token hits when query has 2+ words
+    const strong = scoredMatches.filter((m) => m.matchScore >= (queryTokens.length > 1 ? queryTokens.length : 1));
+    if (strong.length > 0) {
+      scoredMatches = strong;
+    } else if (queryTokens.length > 1) {
+      scoredMatches = scoredMatches.filter((m) => m.matchScore > 0);
+    } else {
+      scoredMatches = [];
+    }
+
+    if (scoredMatches.length === 0) {
       continue;
     }
 
-    const minEta = Math.min(...matchingDishes.map((m) => m.etaMinutes));
-    const minPrice = Math.min(...matchingDishes.map((m) => m.dish.price));
+    scoredMatches.sort((a, b) => b.matchScore - a.matchScore || b.dish.rating - a.dish.rating);
+    const minEta = Math.min(...scoredMatches.map((m) => m.etaMinutes));
+    const minPrice = Math.min(...scoredMatches.map((m) => m.dish.price));
+    const bestScore = scoredMatches[0]!.matchScore;
 
     results.push({
-      id: rest.id,
-      name: rest.name,
-      city: rest.city,
-      cuisine: rest.cuisine,
-      description: rest.description,
-      lat: rest.lat,
-      lng: rest.lng,
-      rating: rest.rating,
-      open_hours: rest.open_hours,
-      is_open: rest.is_open,
-      price_band: rest.price_band,
-      distance_km: baseEta.distanceKm,
-      travel_minutes: baseEta.travelMinutes,
-      min_eta_minutes: minEta,
-      min_safe_price: minPrice,
-      safe_dish_count: safeDishes.length,
-      matching_dishes: matchingDishes.slice(0, 5).map(({ dish, etaMinutes }) => ({
-        id: dish.id,
-        name: dish.name,
-        price: dish.price,
-        veg_type: dish.veg_type,
-        jain_friendly: dish.jain_friendly,
-        spice_level: dish.spice_level,
-        eta_minutes: etaMinutes,
-        rating: dish.rating,
-      })),
+      score: bestScore,
+      item: {
+        id: rest.id,
+        name: rest.name,
+        city: rest.city,
+        cuisine: rest.cuisine,
+        description: rest.description,
+        lat: rest.lat,
+        lng: rest.lng,
+        rating: rest.rating,
+        open_hours: rest.open_hours,
+        is_open: rest.is_open,
+        price_band: rest.price_band,
+        distance_km: baseEta.distanceKm,
+        travel_minutes: baseEta.travelMinutes,
+        min_eta_minutes: minEta,
+        min_safe_price: minPrice,
+        safe_dish_count: safeDishes.length,
+        matching_dishes: scoredMatches.slice(0, 5).map(({ dish, etaMinutes }) => ({
+          id: dish.id,
+          name: dish.name,
+          price: dish.price,
+          veg_type: dish.veg_type,
+          jain_friendly: dish.jain_friendly,
+          spice_level: dish.spice_level,
+          eta_minutes: etaMinutes,
+          rating: dish.rating,
+        })),
+      },
     });
   }
 
+  results.sort((a, b) => b.score - a.score || b.item.rating - a.item.rating);
   const limit = filters.limit ?? 20;
   return {
     city: targetCity,
     total: results.length,
-    restaurants: results.slice(0, limit),
+    restaurants: results.slice(0, limit).map((r) => r.item),
   };
 }
 
@@ -1477,4 +1507,138 @@ export async function cancelOrder(
   });
 
   return getOrderById(userId, orderId, now);
+}
+
+/**
+ * Simulator helper: advances an active order's stored milestone timestamps so the
+ * next lifecycle stage is reached immediately while preserving timestamp-driven status.
+ */
+export async function advanceOrderStage(
+  userId: string,
+  orderId: string,
+  now: Date = new Date(),
+): Promise<OrderView> {
+  await withTransaction(async (client) => {
+    const res = await client.query<OrderDbRow>(
+      `
+      SELECT o.*, r.name AS restaurant_name
+      FROM orders o
+      JOIN restaurants r ON r.id = o.restaurant_id
+      WHERE o.id = $1 AND o.user_id = $2
+      FOR UPDATE OF o
+      `,
+      [orderId, userId],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', `Order "${orderId}" not found.`);
+    }
+
+    const milestones: OrderMilestones = {
+      placed_at: new Date(row.placed_at),
+      accepted_at: new Date(row.accepted_at),
+      preparing_at: new Date(row.preparing_at),
+      out_for_delivery_at: new Date(row.out_for_delivery_at),
+      delivered_at: new Date(row.delivered_at),
+      cancelled_at: row.cancelled_at ? new Date(row.cancelled_at) : null,
+    };
+
+    const current = computeOrderStatus(milestones, now);
+    if (current === 'CANCELLED' || current === 'DELIVERED') {
+      return;
+    }
+
+    const targetCol: Record<string, string> = {
+      PLACED: 'accepted_at',
+      ACCEPTED: 'preparing_at',
+      PREPARING: 'out_for_delivery_at',
+      OUT_FOR_DELIVERY: 'delivered_at',
+    };
+    const col = targetCol[current];
+    if (col) {
+      await client.query(`UPDATE orders SET ${col} = $1 WHERE id = $2`, [now, row.id]);
+    }
+  });
+
+  return getOrderById(userId, orderId, now);
+}
+
+export interface UsualRecommendation {
+  dish_id: string;
+  dish_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  cuisine: string;
+  price: number;
+  order_count: number;
+  prompt_label: string;
+}
+
+/**
+ * Returns "your usual from X?" recommendations from the user's non-cancelled past
+ * orders, verified against current diet, allergens, and restaurant open status.
+ */
+export async function getUsualRecommendations(userId: string): Promise<{
+  meal_period: string;
+  usuals: UsualRecommendation[];
+}> {
+  const { profile } = await getUserWithProfile(userId);
+  const pool = getPool();
+
+  const hour = new Date().getHours();
+  const mealPeriod =
+    hour < 11 ? 'Breakfast' : hour < 16 ? 'Lunch' : hour < 19 ? 'Evening Snacks' : 'Dinner';
+
+  const res = await pool.query<
+    DishRow & {
+      restaurant_name: string;
+      restaurant_city: string;
+      cuisine: string;
+      is_open: boolean;
+      order_count: string;
+      last_ordered: Date;
+    }
+  >(
+    `
+    SELECT
+      d.*,
+      r.name AS restaurant_name,
+      r.city AS restaurant_city,
+      r.cuisine,
+      r.is_open,
+      COUNT(*)::text AS order_count,
+      MAX(o.placed_at) AS last_ordered
+    FROM order_items oi
+    JOIN orders o ON o.id = oi.order_id
+    JOIN dishes d ON d.id = oi.dish_id
+    JOIN restaurants r ON r.id = d.restaurant_id
+    WHERE o.user_id = $1
+      AND o.status <> 'CANCELLED'
+      AND r.city = $2
+    GROUP BY d.id, r.id
+    ORDER BY COUNT(*) DESC, MAX(o.placed_at) DESC
+    LIMIT 15
+    `,
+    [userId, profile.city],
+  );
+
+  const usuals: UsualRecommendation[] = [];
+  for (const row of res.rows) {
+    if (!row.is_open) continue;
+    const safety = evaluateDishSafety(row, profile);
+    if (!safety.safe) continue;
+    usuals.push({
+      dish_id: row.id,
+      dish_name: row.name,
+      restaurant_id: row.restaurant_id,
+      restaurant_name: row.restaurant_name,
+      cuisine: row.cuisine,
+      price: row.price,
+      order_count: Number(row.order_count),
+      prompt_label: `Order my usual ${row.name} from ${row.restaurant_name}`,
+    });
+    if (usuals.length >= 4) break;
+  }
+
+  return { meal_period: mealPeriod, usuals };
 }

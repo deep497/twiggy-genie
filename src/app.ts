@@ -1,10 +1,17 @@
+import fsSync from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express, { type Express, type Request, type Response } from 'express';
 import { createAuthRouter, type AuthRouterOptions } from './api/authRoutes.js';
+import { createChatRouter } from './api/chatRoutes.js';
 import { createCommerceRouter } from './api/commerceRoutes.js';
 import { errorHandler } from './api/middleware/errorHandler.js';
 import { getPool } from './db/pool.js';
 import { McpSessionManager } from './mcp/httpHandler.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 export interface CreateAppOptions extends AuthRouterOptions {}
 
@@ -30,6 +37,23 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   app.use(createAuthRouter(options));
   app.use(createCommerceRouter());
+  app.use(createChatRouter());
+
+  // Serve built React Vite app when web/dist exists
+  const webDist = path.resolve(__dirname, '../../web/dist');
+  const legacyWebDist = path.resolve(process.cwd(), 'web/dist');
+  const staticDir = fsSync.existsSync(webDist)
+    ? webDist
+    : fsSync.existsSync(legacyWebDist)
+      ? legacyWebDist
+      : null;
+
+  if (staticDir) {
+    app.use(express.static(staticDir));
+    app.get(/^(?!\/api|\/mcp).*/, (_req: Request, res: Response) => {
+      res.sendFile(path.join(staticDir, 'index.html'));
+    });
+  }
 
   app.use(errorHandler);
 

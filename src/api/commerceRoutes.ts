@@ -1,11 +1,14 @@
-import { Router, type Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { verifyUserToken } from '../domain/auth.js';
 import {
   addToCart,
+  advanceOrderStage,
   cancelOrder,
   clearCart,
   getOrderById,
   getRestaurantMenu,
+  getUsualRecommendations,
   listOrders,
   previewOrder,
   placeOrder,
@@ -13,6 +16,7 @@ import {
   updateCartItemQuantity,
   viewCart,
 } from '../domain/commerce.js';
+import { AppError } from '../domain/errors.js';
 import { type AuthenticatedRequest, requireAuth } from './middleware/auth.js';
 
 function parseOptionalBool(val: unknown): boolean | undefined {
@@ -246,6 +250,92 @@ export function createCommerceRouter(): Router {
       const body = cancelOrderSchema.parse(req.body ?? {});
       const order = await cancelOrder(req.userId!, String(req.params.id), body.reason);
       res.status(200).json(order);
+    },
+  );
+
+  router.post(
+    '/api/orders/:id/advance',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const order = await advanceOrderStage(req.userId!, String(req.params.id));
+      res.status(200).json(order);
+    },
+  );
+
+  router.get('/api/orders/:id/stream', async (req: Request, res: Response) => {
+    const authHeader = req.headers.authorization;
+    const queryToken = typeof req.query.token === 'string' ? req.query.token : '';
+    const token =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : queryToken.trim();
+
+    if (!token) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Missing authentication token for order stream.');
+    }
+    const { userId } = await verifyUserToken(token);
+    const orderId = String(req.params.id);
+
+    // Verify order exists & belongs to user before starting SSE headers
+    let latestOrder = await getOrderById(userId, orderId);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    let closed = false;
+    req.on('close', () => {
+      closed = true;
+    });
+
+    const writeStatus = (order: typeof latestOrder) => {
+      if (closed) return;
+      res.write(`event: status\ndata: ${JSON.stringify(order)}\n\n`);
+    };
+
+    writeStatus(latestOrder);
+
+    if (latestOrder.status === 'DELIVERED' || latestOrder.status === 'CANCELLED') {
+      res.end();
+      return;
+    }
+
+    let lastSig = `${latestOrder.status}:${latestOrder.events.length}`;
+    let ticks = 0;
+
+    const timer = setInterval(async () => {
+      if (closed) {
+        clearInterval(timer);
+        return;
+      }
+      try {
+        ticks += 1;
+        const current = await getOrderById(userId, orderId);
+        const sig = `${current.status}:${current.events.length}`;
+        if (sig !== lastSig) {
+          lastSig = sig;
+          writeStatus(current);
+        } else if (ticks % 5 === 0) {
+          res.write(`: keep-alive\n\n`);
+        }
+        if (current.status === 'DELIVERED' || current.status === 'CANCELLED') {
+          clearInterval(timer);
+          if (!closed) res.end();
+        }
+      } catch {
+        clearInterval(timer);
+        if (!closed) res.end();
+      }
+    }, 2000);
+  });
+
+  router.get(
+    '/api/recommendations',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const data = await getUsualRecommendations(req.userId!);
+      res.status(200).json(data);
     },
   );
 

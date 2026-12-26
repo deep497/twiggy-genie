@@ -7,13 +7,17 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc && node -e \"require('fs').cpSync('src/db/migrations','dist/db/migrations',{recursive:true})\"",
+    "build:web": "npm --prefix web run build",
+    "build:all": "npm run build && npm run build:web",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.check.json --noEmit",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "eval": "tsx scripts/eval.ts",
     "test": "vitest run"
   },
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",

@@ -38,3 +38,16 @@
 12. **Untrusted Catalog Data Sanitization**:
     - `src/domain/sanitize.ts` strips directive/instruction-like patterns from restaurant/dish text before returning MCP tool payloads and labels catalog payloads with `UNTRUSTED_CATALOG_DATA`. Safety decisions never consult free-text descriptions.
 
+## Phase 3
+
+13. **Gemini Model Selection (`gemini-3.1-flash-lite`)**:
+    - Listed available models via Gemini `v1beta/models` and verified function calling + streaming (`generateContentStream`) on Flash-Lite candidates. Selected `gemini-3.1-flash-lite` (supports `v1beta` tool calling with low token overhead and accurate tool arguments) and saved it as `GEMINI_MODEL` in `.env`.
+14. **Agent Strictly via `/mcp` + Code-Level Order & Safety Gates**:
+    - `src/agent/genieAgent.ts` connects exclusively as a Streamable HTTP MCP client (`Client` + `StreamableHTTPClientTransport`) to the running server's `/mcp` endpoint using the user's Bearer JWT, never touching Postgres directly.
+    - `src/agent/orderGate.ts` blocks `place_order` in code unless a `preview_order` exists and the user's own message text after the latest preview is an explicit English/Hinglish confirmation (and requires two separate explicit confirmations when `total > Rs 2,000`).
+    - `src/agent/guardrails.ts` enforces monotonic strictness: chat messages can tighten diet or add allergens, never relax profile safety.
+15. **Persistence & Single-Service Deployment**:
+    - Added `chat_sessions` and `chat_messages` (`002_chat_sessions.sql`) so chat history, tool traces, and confirmation gate state survive refreshes/restarts.
+    - Express serves the built React Vite app (`web/dist`) alongside `/api/*` and `/mcp`.
+
+

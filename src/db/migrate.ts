@@ -10,9 +10,27 @@ const MIGRATIONS_DIR = fsSync.existsSync(path.join(__dirname, 'migrations'))
   ? path.join(__dirname, 'migrations')
   : path.resolve(__dirname, '../../src/db/migrations');
 
+async function queryWithRetry(sql: string): Promise<void> {
+  const pool = getPool();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await pool.query(sql);
+      return;
+    } catch (err) {
+      const msg = String((err as Error)?.message ?? '');
+      const transient =
+        msg.includes('ECONNRESET') ||
+        msg.includes('ETIMEDOUT') ||
+        msg.includes('Client network socket disconnected');
+      if (!transient || attempt === 2) throw err;
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    }
+  }
+}
+
 export async function runMigrations(): Promise<string[]> {
   const pool = getPool();
-  await pool.query(`
+  await queryWithRetry(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       filename TEXT PRIMARY KEY,
       applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
