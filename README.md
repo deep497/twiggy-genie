@@ -6,7 +6,7 @@ Twiggy Genie is an AI-powered food delivery platform across 6 Indian cities (`Be
 2. **Remote Streamable HTTP MCP Server (`/mcp`)**: Official `@modelcontextprotocol/sdk` server with per-user Bearer JWT authentication and 8 typed tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`).
 3. **Genie Web Agent & React App (`web/`)**: Streaming Gemini (`gemini-3.1-flash-lite`) agent connected strictly through `/mcp` (never bypassing MCP to touch Postgres), with code-enforced English/Hinglish confirmation gates, readable tool traces, inline order previews, live cart, SSE tracking, Web Speech voice I/O, weather/time-of-day picks, and `"Your usual from X?"` memory.
 
-- **Live URL**: *Updating after Render deployment verification*
+- **Live URL**: [https://twiggy-genie-jqr6.onrender.com](https://twiggy-genie-jqr6.onrender.com)
 - **Repository**: [github.com/deep497/twiggy-genie](https://github.com/deep497/twiggy-genie)
 
 ---

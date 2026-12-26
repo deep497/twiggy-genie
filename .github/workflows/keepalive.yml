@@ -13,8 +13,5 @@ jobs:
         env:
           PUBLIC_URL: ${{ vars.PUBLIC_URL }}
         run: |
-          if [ -z "$PUBLIC_URL" ]; then
-            echo "PUBLIC_URL repository variable is not set yet; skipping ping."
-            exit 0
-          fi
-          curl -fsS --max-time 30 "${PUBLIC_URL%/}/health"
+          TARGET="${PUBLIC_URL:-https://twiggy-genie-jqr6.onrender.com}"
+          curl -fsS --max-time 30 "${TARGET%/}/health"
