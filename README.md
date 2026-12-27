@@ -39,7 +39,7 @@ Server runs on `http://localhost:3000` (or `process.env.PORT`). Health check: `G
 | `JWT_SECRET` | HS256 JWT signing secret (>= 16 chars) |
 | `PORT` | HTTP listening port (defaults to `3000`; Render sets automatically) |
 | `NODE_ENV` | `development`, `test`, or `production` |
-| `PUBLIC_URL` | Public deployment URL used by keepalive / documentation |
+| `PUBLIC_URL` | Public deployment URL used in documentation and links |
 
 ---
 
@@ -183,7 +183,7 @@ Evaluated on **2026-12-26** with **`gemini-3.1-flash-lite`** across **26 intents
 
 - **External MCP Client Confirmations**: When an external client (Cursor, Claude Desktop) answers MCP elicitation or passes `confirm_high_value=true` above ₹2,000, the server cannot cryptographically prove a human approved rather than the external client LLM itself (see [ARCHITECTURE.md](ARCHITECTURE.md)).
 - **In-Memory MCP Sessions**: Streamable HTTP `mcp-session-id` objects live in memory; if the server restarts, external MCP clients must re-initialize (while carts, confirmations, orders, and chat history persist in Postgres).
-- **Free-Tier Quotas & Cold Starts**: Heavy bursts can hit Gemini free-tier rate/daily limits (the UI and eval runner catch 429s cleanly without crashing), and Render's free tier may sleep if the keepalive workflow is disabled.
+- **Free-Tier Quotas & Cold Starts**: Heavy bursts can hit Gemini free-tier rate/daily limits (the UI and eval runner catch 429s cleanly without crashing). The Render free service sleeps when idle, so the first request after an idle period can take about a minute.
 - **Weather Fallback**: Keyless Open-Meteo is bounded to a 2.5s timeout and falls back to time-of-day heuristics if offline.
 
 ---
