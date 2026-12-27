@@ -9,9 +9,30 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping live /health endpoint
+      - name: Ping live /health endpoint with retries
         env:
           PUBLIC_URL: ${{ vars.PUBLIC_URL }}
         run: |
           TARGET="${PUBLIC_URL:-https://twiggy-genie-jqr6.onrender.com}"
-          curl -fsS --max-time 30 "${TARGET%/}/health"
+          HEALTH_URL="${TARGET%/}/health"
+          MAX_ATTEMPTS=4
+          RETRY_DELAY=15
+
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+            BODY_FILE=$(mktemp)
+            HTTP_CODE=$(curl -sS --connect-timeout 15 --max-time 60 -o "$BODY_FILE" -w "%{http_code}" "$HEALTH_URL" || true)
+            BODY=$(cat "$BODY_FILE")
+            rm -f "$BODY_FILE"
+            echo "[attempt $attempt/$MAX_ATTEMPTS] GET $HEALTH_URL -> HTTP $HTTP_CODE ($BODY)"
+
+            if [ "$HTTP_CODE" = "200" ]; then
+              exit 0
+            fi
+
+            if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+              sleep "$RETRY_DELAY"
+            fi
+          done
+
+          echo "Keepalive health check failed after $MAX_ATTEMPTS attempts (last HTTP $HTTP_CODE)."
+          exit 1

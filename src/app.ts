@@ -8,7 +8,7 @@ import { createChatRouter } from './api/chatRoutes.js';
 import { createCommerceRouter } from './api/commerceRoutes.js';
 import { createGroupRouter } from './api/groupRoutes.js';
 import { errorHandler } from './api/middleware/errorHandler.js';
-import { getPool } from './db/pool.js';
+import { query } from './db/pool.js';
 import { McpSessionManager } from './mcp/httpHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,6 +18,9 @@ export interface CreateAppOptions extends AuthRouterOptions {}
 
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
+  // Render sits behind a single reverse-proxy hop; trusting 1 hop preserves client IPs without allowing X-Forwarded-For spoofing.
+  app.set('trust proxy', 1);
+
   const mcpManager = new McpSessionManager();
   app.locals.mcpManager = mcpManager;
 
@@ -29,12 +32,18 @@ export function createApp(options: CreateAppOptions = {}): Express {
   );
   app.use(express.json({ limit: '1mb' }));
 
-  const healthHandler = async (_req: Request, res: Response) => {
-    await getPool().query('SELECT 1');
-    res.status(200).json({ status: 'ok', service: 'twiggy-genie' });
-  };
-  app.get('/health', healthHandler);
-  app.get('/api/health', healthHandler);
+  app.get('/health', (_req: Request, res: Response) => {
+    res.status(200).json({
+      status: 'ok',
+      service: 'twiggy-genie',
+      uptimeSeconds: Math.floor(process.uptime()),
+    });
+  });
+
+  app.get('/api/health', async (_req: Request, res: Response) => {
+    await query('SELECT 1');
+    res.status(200).json({ status: 'ok', service: 'twiggy-genie', db: 'ok' });
+  });
 
   app.all('/mcp', mcpManager.handleRequest);
 

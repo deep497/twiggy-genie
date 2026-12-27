@@ -58,7 +58,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
 
   const evalLimiter = rateLimit({
     windowMs: 60 * 1000,
-    limit: options.evalRateLimitMax ?? Number(process.env.EVAL_RATE_LIMIT_MAX || 120),
+    limit: options.evalRateLimitMax ?? Number(process.env.EVAL_RATE_LIMIT_MAX || 300),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: {

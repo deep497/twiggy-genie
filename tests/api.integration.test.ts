@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
-import { closePool, getPool } from '../src/db/pool.js';
+import { closePool, getPool, isTransientPgError, query, resetPool } from '../src/db/pool.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { ensureSeeded } from '../src/db/seed.js';
 import { CANONICAL_ALLERGENS } from '../src/domain/safety.js';
@@ -530,5 +530,90 @@ describe('Cart switching, confirmations, high-value guardrail, isolation & lifec
       .send({ confirmationId: prev3.body.confirmation_id });
     expect(expiredPlace.status).toBe(409);
     expect(expiredPlace.body.error.code).toBe('CONFIRMATION_EXPIRED');
+  });
+});
+
+describe('Resilience, Proxy Rate Limiting, Lightweight Health & Seed Guard', () => {
+  it('serves lightweight /health without failing even if pool is reset', async () => {
+    await resetPool('health check test');
+    const res = await request(app).get('/health');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('ok');
+    expect(res.body.service).toBe('twiggy-genie');
+    expect(typeof res.body.uptimeSeconds).toBe('number');
+  });
+
+  it('reconnects Postgres pool cleanly after reset and classifies transient errors', async () => {
+    expect(isTransientPgError({ code: 'ECONNRESET', message: 'read ECONNRESET' })).toBe(true);
+    expect(isTransientPgError({ code: '57P01', message: 'terminating connection' })).toBe(true);
+    expect(isTransientPgError(new Error('Connection terminated unexpectedly'))).toBe(true);
+    expect(isTransientPgError({ code: '22P02', message: 'invalid input syntax' })).toBe(false);
+
+    await resetPool('simulated idle disconnect');
+    const rows = await query<{ ok: number }>('SELECT 1 AS ok');
+    expect(rows[0]?.ok).toBe(1);
+  });
+
+  it('skips rewriting rows in ensureSeeded when dataset is already seeded', async () => {
+    const check = await ensureSeeded();
+    expect(check.restaurants).toBeGreaterThanOrEqual(120);
+    expect(check.dishes).toBeGreaterThanOrEqual(3000);
+    expect(check.seededNow).toBe(false);
+  });
+
+  it('isolates /api/eval/token rate limits per proxied client without ERR_ERL_UNEXPECTED_X_FORWARDED_FOR', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const cappedApp = createApp({ evalRateLimitMax: 2 });
+
+      for (let i = 0; i < 2; i += 1) {
+        const res = await request(cappedApp)
+          .post('/api/eval/token')
+          .set('X-Forwarded-For', '203.0.113.10')
+          .send({ diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 });
+        expect(res.status).toBe(200);
+        createdEvalUserIds.push(res.body.userId);
+      }
+
+      const blocked = await request(cappedApp)
+        .post('/api/eval/token')
+        .set('X-Forwarded-For', '203.0.113.10')
+        .send({ diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 });
+      expect(blocked.status).toBe(429);
+      expect(blocked.body.error.code).toBe('RATE_LIMITED');
+
+      // Separate client IP gets its own quota bucket
+      const otherClient = await request(cappedApp)
+        .post('/api/eval/token')
+        .set('X-Forwarded-For', '203.0.113.20')
+        .send({ diet: 'nonveg', allergens: [], city: 'Mumbai', budget: 500 });
+      expect(otherClient.status).toBe(200);
+      createdEvalUserIds.push(otherClient.body.userId);
+
+      // Default limit does not block automated burst of eval token requests
+      const burstResults = await Promise.all(
+        Array.from({ length: 15 }, () =>
+          request(app)
+            .post('/api/eval/token')
+            .set('X-Forwarded-For', '198.51.100.77')
+            .send({ diet: 'veg', allergens: ['peanut'], city: 'Delhi', budget: 500 }),
+        ),
+      );
+      for (const r of burstResults) {
+        expect(r.status).toBe(200);
+        createdEvalUserIds.push(r.body.userId);
+      }
+
+      const logs = [
+        ...errSpy.mock.calls.map((c) => c.map(String).join(' ')),
+        ...warnSpy.mock.calls.map((c) => c.map(String).join(' ')),
+      ].join('\n');
+      expect(logs).not.toContain('ERR_ERL_UNEXPECTED_X_FORWARDED_FOR');
+      expect(logs).not.toContain('ERR_ERL_PERMISSIVE_TRUST_PROXY');
+    } finally {
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 });

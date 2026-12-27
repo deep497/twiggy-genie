@@ -94,6 +94,44 @@ export async function loadDataset(): Promise<{
   };
 }
 
+async function seedDemoAccounts(client: import('pg').PoolClient): Promise<void> {
+  for (const demo of DEMO_ACCOUNTS) {
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM users WHERE email = $1`,
+      [demo.email],
+    );
+    if (existing.rowCount === 0) {
+      const coords = resolveCityCoordinates(demo.city);
+      const passwordHash = await hashPassword(demo.password);
+      const userInsert = await client.query<{ id: string }>(
+        `
+        INSERT INTO users (email, password_hash, name, is_eval)
+        VALUES ($1, $2, $3, FALSE)
+        RETURNING id
+        `,
+        [demo.email, passwordHash, demo.name],
+      );
+      const userId = userInsert.rows[0]!.id;
+      await client.query(
+        `
+        INSERT INTO profiles (user_id, city, address, lat, lng, diet, allergens, default_budget)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `,
+        [
+          userId,
+          coords.city,
+          demo.address,
+          coords.lat,
+          coords.lng,
+          demo.diet,
+          demo.allergens,
+          demo.budget,
+        ],
+      );
+    }
+  }
+}
+
 export async function seedDatabase(): Promise<{ restaurants: number; dishes: number }> {
   const { restaurants, dishes } = await loadDataset();
 
@@ -182,56 +220,38 @@ export async function seedDatabase(): Promise<{ restaurants: number; dishes: num
       );
     }
 
-    for (const demo of DEMO_ACCOUNTS) {
-      const existing = await client.query<{ id: string }>(
-        `SELECT id FROM users WHERE email = $1`,
-        [demo.email],
-      );
-      if (existing.rowCount === 0) {
-        const coords = resolveCityCoordinates(demo.city);
-        const passwordHash = await hashPassword(demo.password);
-        const userInsert = await client.query<{ id: string }>(
-          `
-          INSERT INTO users (email, password_hash, name, is_eval)
-          VALUES ($1, $2, $3, FALSE)
-          RETURNING id
-          `,
-          [demo.email, passwordHash, demo.name],
-        );
-        const userId = userInsert.rows[0]!.id;
-        await client.query(
-          `
-          INSERT INTO profiles (user_id, city, address, lat, lng, diet, allergens, default_budget)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-          `,
-          [
-            userId,
-            coords.city,
-            demo.address,
-            coords.lat,
-            coords.lng,
-            demo.diet,
-            demo.allergens,
-            demo.budget,
-          ],
-        );
-      }
-    }
+    await seedDemoAccounts(client);
   });
 
   return { restaurants: restaurants.length, dishes: dishes.length };
 }
 
-export async function ensureSeeded(): Promise<{ restaurants: number; dishes: number }> {
+export async function ensureSeeded(): Promise<{
+  restaurants: number;
+  dishes: number;
+  seededNow: boolean;
+}> {
   const pool = getPool();
-  const [rRes, dRes] = await Promise.all([
+  const [rRes, dRes, uRes] = await Promise.all([
     pool.query<{ cnt: string }>('SELECT COUNT(*)::text AS cnt FROM restaurants'),
     pool.query<{ cnt: string }>('SELECT COUNT(*)::text AS cnt FROM dishes'),
+    pool.query<{ cnt: string }>('SELECT COUNT(*)::text AS cnt FROM users WHERE email = ANY($1::text[])', [
+      DEMO_ACCOUNTS.map((d) => d.email),
+    ]),
   ]);
   const rCount = Number(rRes.rows[0]?.cnt ?? 0);
   const dCount = Number(dRes.rows[0]?.cnt ?? 0);
+  const demoCount = Number(uRes.rows[0]?.cnt ?? 0);
+
   if (rCount >= 120 && dCount >= 3000) {
-    return { restaurants: rCount, dishes: dCount };
+    if (demoCount < DEMO_ACCOUNTS.length) {
+      await withTransaction(async (client) => {
+        await seedDemoAccounts(client);
+      });
+    }
+    return { restaurants: rCount, dishes: dCount, seededNow: false };
   }
-  return seedDatabase();
+
+  const seeded = await seedDatabase();
+  return { ...seeded, seededNow: true };
 }

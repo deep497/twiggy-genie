@@ -14,6 +14,7 @@ interface McpSessionEntry {
 }
 
 const SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
+const MAX_MCP_SESSIONS = 200;
 
 export class McpSessionManager {
   private readonly sessions = new Map<string, McpSessionEntry>();
@@ -121,6 +122,24 @@ export class McpSessionManager {
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => crypto.randomUUID(),
         onsessioninitialized: (newSessionId) => {
+          if (this.sessions.size >= MAX_MCP_SESSIONS) {
+            let oldestId: string | null = null;
+            let oldestTs = Infinity;
+            for (const [id, entry] of this.sessions.entries()) {
+              if (entry.lastActivityAt < oldestTs) {
+                oldestTs = entry.lastActivityAt;
+                oldestId = id;
+              }
+            }
+            if (oldestId) {
+              const evicted = this.sessions.get(oldestId);
+              this.sessions.delete(oldestId);
+              if (evicted) {
+                void evicted.transport.close().catch(() => undefined);
+                void evicted.server.close().catch(() => undefined);
+              }
+            }
+          }
           this.sessions.set(newSessionId, {
             server: mcpServer,
             transport,
